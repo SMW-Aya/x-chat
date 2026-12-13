@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>X-chat 连接实验</title>
+</head>
+<body>
+    <h1>WebSocket 连接实验</h1>
+    <button id="connect" type="button">建立连接</button>
+    <p id="status" role="status">尚未连接</p>
+    <p id="peer-country" hidden></p>
+    <form id="message-form">
+        <label for="message">消息</label>
+        <input id="message" required>
+        <button id="send" type="submit" disabled>发送</button>
+    </form>
+    <h2>收到的消息</h2>
+    <ul id="received" aria-live="polite"></ul>
+
+    <script>
+        const button = document.querySelector("#connect");
+        const status = document.querySelector("#status");
+        const peerCountry = document.querySelector("#peer-country");
+        const form = document.querySelector("#message-form");
+        const message = document.querySelector("#message");
+        const send = document.querySelector("#send");
+        const received = document.querySelector("#received");
+        let socket;
+
+        button.addEventListener("click", () => {
+            button.disabled = true;
+            status.textContent = "连接中";
+            const url = new URL("/ws", window.location.href);
+            url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+            socket = new WebSocket(url);
+
+            socket.addEventListener("open", () => {
+                status.textContent = "已连接";
+                send.disabled = false;
+            });
+
+            socket.addEventListener("message", (event) => {
+                const item = document.createElement("li");
+                item.textContent = event.data;
+                received.append(item);
+                let messageEvent;
+                try {
+                    messageEvent = JSON.parse(event.data);
+                } catch {
+                    return;
+                }
+                if (messageEvent?.type === "match.found") {
+                    peerCountry.textContent = "对方国家码（模拟）：" + (messageEvent.peerCountryCode ?? "未知");
+                    peerCountry.hidden = false;
+                }
+            });
+
+            socket.addEventListener("close", (event) => {
+                status.textContent = event.wasClean ? "连接已关闭" : "连接失败或中断";
+                button.disabled = false;
+                send.disabled = true;
+                peerCountry.hidden = true;
+            });
+        });
+
+        form.addEventListener("submit", (event) => {
+            event.preventDefault();
+            if (socket?.readyState !== WebSocket.OPEN || !message.value.trim()) {
+                return;
+            }
+            socket.send(message.value);
+            message.value = "";
+        });
+    </script>
+</body>
+</html>
