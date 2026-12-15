@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>X-chat · 随机文字聊天</title>
+<link rel="stylesheet" href="/chat.css">
+<header><strong>✳ X-chat</strong><small id="status">正在连接</small></header>
+<main>
+<section id="home">
+<svg width="165" height="112" viewBox="0 0 165 112" aria-hidden="true">
+<path fill="#b7dcff" d="M28 6h60q22 0 22 22v24q0 20-22 20H47L20 91V70Q5 66 5 49V28Q5 6 28 6"/>
+<path fill="#244ed2" d="M82 34h56q22 0 22 22v19q0 17-14 20v16l-24-15H82Q60 96 60 75V56Q60 34 82 34"/>
+<path d="M90 61v4m35-4v4m-26 6q10 10 19 0" stroke="white" stroke-width="5" stroke-linecap="round" fill="none"/></svg>
+<h1>和陌生人聊两句</h1><p>随机配对，匿名文字聊天。随时可以离开。</p>
+<button id="start" disabled>开始匹配　→</button></section>
+<section id="wait" hidden><h2>正在寻找聊天搭档…</h2>
+<p id="score">等的时候，试试 30 秒反应挑战</p>
+<div id="board" hidden><button id="dot" aria-label="点击目标">✳</button></div>
+<button id="play">玩一局</button> <button class="light" id="cancel">取消匹配</button></section>
+<section id="room" hidden><div class="row"><b id="peer"></b><button class="light" id="leave">结束</button><button id="next">下一位</button></div>
+<div id="log" role="log"></div>
+<form class="row" id="form"><input id="msg" maxlength="4000" placeholder="输入消息…" aria-label="消息" autocomplete="off"><button>发送</button></form></section>
+<section id="offline" hidden><h2>连接已断开</h2><button id="retry">重新连接</button></section>
+<p role="alert" id="notice"></p>
+</main><footer>保护隐私，请勿透露姓名、住址或联系方式。</footer>
+<script src="/chat.js"></script></html>

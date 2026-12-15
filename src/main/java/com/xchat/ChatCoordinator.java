@@ -1,0 +1,261 @@
+package com.xchat;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import jakarta.annotation.PreDestroy;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+import org.springframework.web.socket.WebSocketSession;
+
+@Component
+class ChatCoordinator {
+    private final ConnectionRegistry connections;
+    private final Map<String, Client> clients = new HashMap<>();
+    private final Set<Client> waiting = new LinkedHashSet<>();
+    private final ScheduledExecutorService watchdog = Executors.newSingleThreadScheduledExecutor();
+    private final long timeoutNanos;
+
+    ChatCoordinator(ConnectionRegistry connections, @Value("${xchat.heartbeat-timeout-ms:45000}") long timeoutMillis) {
+        if (timeoutMillis < 1) {
+            throw new IllegalArgumentException("xchat.heartbeat-timeout-ms must be positive");
+        }
+        this.connections = connections;
+        timeoutNanos = TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+        long checkMillis = Math.max(1, Math.min(1000, timeoutMillis / 2));
+        watchdog.scheduleWithFixedDelay(this::expire, checkMillis, checkMillis, TimeUnit.MILLISECONDS);
+    }
+
+    synchronized void connect(WebSocketSession session) {
+        String id = session.getId();
+        Client client = new Client(id, connections.open(session, () -> fail(id)));
+        clients.put(id, client);
+        emit(client, Map.of("type", "connection.ready", "userId", id));
+    }
+
+    synchronized void handle(String id, JsonNode event) {
+        Client client = clients.get(id);
+        if (client == null) {
+            return;
+        }
+        client.lastActivity = System.nanoTime();
+        String type = field(event, "type");
+        if (type == null) {
+            error(client, "INVALID_EVENT", null, null);
+            return;
+        }
+        String attempt = field(event, "attemptId");
+        String chatId = field(event, "chatId");
+        switch (type) {
+            case "ping" -> emit(client, Map.of("type", "pong"));
+            case "match.start" -> start(client, attempt);
+            case "match.cancel" -> cancel(client, attempt);
+            case "chat.leave" -> {
+                if (currentChat(client, chatId)) {
+                    end(client.chat, "LEFT", null);
+                } else {
+                    error(client, "STALE_CHAT", chatId, null);
+                }
+            }
+            case "chat.next" -> next(client, chatId, attempt);
+            case "chat.send" -> message(client, chatId, field(event, "text"));
+            default -> error(client, "UNKNOWN_EVENT", chatId, attempt);
+        }
+    }
+
+    private void start(Client client, String attempt) {
+        if (attempt == null) {
+            error(client, "INVALID_ATTEMPT", null, null);
+        } else if (attempt.equals(client.attempt)) {
+            return;
+        } else if (client.usedAttempts.contains(attempt)) {
+            error(client, "STALE_ATTEMPT", null, attempt);
+        } else if (client.attempt != null || client.chat != null) {
+            error(client, "STATE_CONFLICT", null, attempt);
+        } else {
+            enqueue(client, attempt);
+        }
+    }
+
+    private void enqueue(Client client, String attempt) {
+        client.attempt = attempt;
+        client.usedAttempts.add(attempt);
+        client.nextEligibleChat = null;
+        waiting.add(client);
+        if (waiting.size() < 2) {
+            emit(client, Map.of("type", "match.waiting", "attemptId", attempt));
+            return;
+        }
+        Client first = waiting.iterator().next();
+        waiting.remove(first);
+        waiting.remove(client);
+        Chat chat = new Chat(UUID.randomUUID().toString(), first, client);
+        first.chat = chat;
+        client.chat = chat;
+        boolean firstQueued = found(first, chat, "JP");
+        boolean secondQueued = found(client, chat, "CN");
+        if (!firstQueued) {
+            fail(first.id);
+        }
+        if (!secondQueued) {
+            fail(client.id);
+        }
+    }
+
+    private boolean found(Client client, Chat chat, String country) {
+        return client.connection.enqueue(Map.of("type", "match.found", "chatId", chat.id(),
+                "attemptId", client.attempt, "peerCountryCode", country));
+    }
+
+    private void cancel(Client client, String attempt) {
+        if (attempt == null || !attempt.equals(client.attempt)) {
+            error(client, "STALE_ATTEMPT", null, attempt);
+        } else if (client.chat != null) {
+            end(client.chat, "CANCELLED", null);
+        } else {
+            waiting.remove(client);
+            client.attempt = null;
+            emit(client, Map.of("type", "match.cancelled", "attemptId", attempt));
+        }
+    }
+
+    private void next(Client client, String chatId, String attempt) {
+        if (attempt == null || client.usedAttempts.contains(attempt)) {
+            error(client, "INVALID_ATTEMPT", chatId, attempt);
+            return;
+        }
+        boolean active = currentChat(client, chatId);
+        boolean otherAlreadyMoved = chatId != null && client.attempt == null
+                && client.chat == null && chatId.equals(client.nextEligibleChat);
+        if (!active && !otherAlreadyMoved) {
+            error(client, "STALE_CHAT", chatId, attempt);
+            return;
+        }
+        if (active) {
+            end(client.chat, "NEXT", client);
+        }
+        if (clients.get(client.id) == client) {
+            enqueue(client, attempt);
+        }
+    }
+
+    private void end(Chat chat, String reason, Client moving) {
+        Client first = chat.first();
+        Client second = chat.second();
+        first.chat = null;
+        second.chat = null;
+        first.attempt = null;
+        second.attempt = null;
+        if (moving != null) {
+            chat.peer(moving).nextEligibleChat = chat.id();
+        }
+        Map<String, String> event = Map.of("type", "chat.ended", "chatId", chat.id(), "reason", reason);
+        emit(first, event);
+        emit(second, event);
+    }
+
+    private void message(Client sender, String chatId, String text) {
+        if (!currentChat(sender, chatId)) {
+            error(sender, "STALE_CHAT", chatId, null);
+        } else if (text == null || text.length() > 4000) {
+            error(sender, "INVALID_TEXT", chatId, null);
+        } else {
+            Chat chat = sender.chat;
+            Map<String, String> event = Map.of("type", "chat.message", "chatId", chatId,
+                    "senderId", sender.id, "text", text);
+            emit(chat.peer(sender), event);
+            if (sender.chat == chat) {
+                emit(sender, event);
+            }
+        }
+    }
+
+    synchronized void disconnect(String id) {
+        remove(id, false);
+    }
+
+    synchronized void fail(String id) {
+        remove(id, true);
+    }
+
+    private void remove(String id, boolean closeSocket) {
+        Client client = clients.remove(id);
+        if (client == null) {
+            return;
+        }
+        waiting.remove(client);
+        client.connection.stop(closeSocket);
+        if (client.chat != null) {
+            end(client.chat, "DISCONNECTED", null);
+        }
+    }
+
+    private synchronized void expire() {
+        long now = System.nanoTime();
+        clients.values().stream().filter(client -> now - client.lastActivity >= timeoutNanos
+                        || client.connection.sendTimedOut(now, timeoutNanos))
+                .map(client -> client.id).toList().forEach(this::fail);
+    }
+
+    private void emit(Client client, Map<String, String> event) {
+        if (clients.get(client.id) == client && !client.connection.enqueue(event)) {
+            fail(client.id);
+        }
+    }
+
+    private void error(Client client, String code, String chatId, String attempt) {
+        Map<String, String> event = new HashMap<>(Map.of("type", "error", "code", code));
+        if (chatId != null) {
+            event.put("chatId", chatId);
+        }
+        if (attempt != null) {
+            event.put("attemptId", attempt);
+        }
+        emit(client, event);
+    }
+
+    private static String field(JsonNode event, String name) {
+        JsonNode value = event == null ? null : event.get(name);
+        return value != null && value.isTextual() && !value.textValue().isBlank() ? value.textValue() : null;
+    }
+
+    private static boolean currentChat(Client client, String chatId) {
+        return client.chat != null && client.chat.id().equals(chatId);
+    }
+
+    @PreDestroy
+    synchronized void shutdown() {
+        watchdog.shutdownNow();
+        clients.values().forEach(client -> client.connection.stop(false));
+        clients.clear();
+        waiting.clear();
+    }
+
+    private static final class Client {
+        final String id;
+        final ConnectionRegistry.Connection connection;
+        final Set<String> usedAttempts = new HashSet<>();
+        long lastActivity = System.nanoTime();
+        String attempt;
+        String nextEligibleChat;
+        Chat chat;
+
+        Client(String id, ConnectionRegistry.Connection connection) {
+            this.id = id;
+            this.connection = connection;
+        }
+    }
+
+    private record Chat(String id, Client first, Client second) {
+        Client peer(Client client) {
+            return client == first ? second : first;
+        }
+    }
+}

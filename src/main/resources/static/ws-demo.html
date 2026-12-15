@@ -27,6 +27,7 @@
         const send = document.querySelector("#send");
         const received = document.querySelector("#received");
         let socket;
+        let heartbeat;
 
         button.addEventListener("click", () => {
             button.disabled = true;
@@ -38,9 +39,15 @@
             socket.addEventListener("open", () => {
                 status.textContent = "已连接";
                 send.disabled = false;
+                heartbeat = setInterval(() => {
+                    if (socket.readyState === WebSocket.OPEN) {
+                        socket.send('{"type":"ping"}');
+                    }
+                }, 10000);
             });
 
             socket.addEventListener("message", (event) => {
+                if (event.data === '{"type":"pong"}') return;
                 const item = document.createElement("li");
                 item.textContent = event.data;
                 received.append(item);
@@ -53,11 +60,14 @@
                 if (messageEvent?.type === "match.found") {
                     peerCountry.textContent = "对方国家码（模拟）：" + (messageEvent.peerCountryCode ?? "未知");
                     peerCountry.hidden = false;
+                } else if (messageEvent?.type === "chat.ended") {
+                    peerCountry.hidden = true;
                 }
             });
 
             socket.addEventListener("close", (event) => {
                 status.textContent = event.wasClean ? "连接已关闭" : "连接失败或中断";
+                clearInterval(heartbeat);
                 button.disabled = false;
                 send.disabled = true;
                 peerCountry.hidden = true;

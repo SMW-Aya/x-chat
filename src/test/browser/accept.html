@@ -1,0 +1,95 @@
+<!doctype html><meta charset=utf-8><title>X-chat acceptance</title>
+<style>iframe{width:23%;height:460px}pre{font:16px monospace}</style>
+<pre id="results">X-chat / Stage 1</pre>
+<script type=module>
+const report = s => document.querySelector('#results').textContent += '\n'+s;
+const sleep = n => new Promise(resolve=>setTimeout(resolve,n));
+async function until(fn, timeout=5000) {
+    const start=Date.now();
+    while(!fn()) {
+        if(Date.now()-start>timeout) throw Error(String(fn));
+        await sleep(50);
+    }
+}
+function check(ok,label){if(!ok)throw Error(label); report('PASS '+label)}
+async function page(){
+    const f=document.createElement('iframe');
+    f.src='/';
+    document.body.append(f);
+    const $=id=>f.contentDocument.getElementById(id);
+    $.load=async()=>{
+        await until(()=>$('start') && !$('start').disabled);
+        const s=document.createElement('script');
+        s.textContent='window.probe={socket,user,get chat(){return chat},get attempt(){return attempt},get timer(){return timer},silence(){clearInterval(heartbeat)}}';
+        f.contentDocument.body.append(s);
+        $.p=f.contentWindow.probe;
+        $.events=[];
+        $.p.socket.addEventListener('message',e=>$.events.push(JSON.parse(e.data)));
+    };
+    $.click=id=>$(id).click();
+    $.visible=id=>!$(id).hidden;
+    $.send=text=>{$('msg').value=text;$('form').requestSubmit()};
+    $.raw=data=>$.p.socket.send(typeof data==='string'?data:JSON.stringify(data));
+    $.close=()=>f.remove();
+    $.refresh=async()=>{const old=f.contentDocument;f.contentWindow.location.reload();await until(()=>f.contentDocument!==old);await $.load()};
+    await $.load();
+    return $;
+}
+try {
+    const [a,b,c,d]=await Promise.all([page(),page(),page(),page()]);
+    a.click('start'); await until(()=>a.visible('wait'));
+    a.raw({type:'match.start',attemptId:a.p.attempt});
+    a.click('play');a.click('dot');
+    await until(()=>a('score').textContent.includes('1 分'));
+    a.click('cancel');await until(()=>a.visible('home'));
+    b.click('start');await until(()=>b.visible('wait'));
+    check(!a.p.timer&&!a.p.chat,'duplicate start, cancel first, game cleanup');
+    b.click('play');a.click('start');
+    await until(()=>a.p.chat&&a.p.chat===b.p.chat);
+    check(!b.p.timer&&!b.visible('board'),'match interrupts game');
+    b.raw({type:'match.cancel',attemptId:b.p.attempt});
+    await until(()=>!a.p.chat&&!b.p.chat);
+    check(a.events.some(e=>e.reason==='CANCELLED'),'match first, cancel second');
+    a.click('next');b.click('next');
+    await until(()=>a.p.chat&&a.p.chat===b.p.chat);
+    c.click('start');d.click('start');
+    await until(()=>c.p.chat&&c.p.chat===d.p.chat);
+    const old=a.p.chat;
+    check(old!==c.p.chat,'two independent pairs');
+    c.raw({type:'chat.send',chatId:old,text:'outside'});
+    a.raw('{');
+    for(const text of ['  ','x'.repeat(4001)])a.raw({type:'chat.send',chatId:old,text});
+    await until(()=>c.events.some(e=>e.code==='STALE_CHAT')&&a.events.some(e=>e.code==='INVALID_EVENT')&&a.events.filter(e=>e.code==='INVALID_TEXT').length===2);
+    a.send('甲');b.send('乙');c.send('丙');d.send('丁');
+    const log=x=>Array.from(x('log').children,n=>n.textContent).sort().join();
+    await until(()=>[a,b,c,d].every(x=>x('log').children.length>=2));
+    check([a,b].every(x=>log(x)===['甲','乙'].sort().join())&&[c,d].every(x=>log(x)===['丙','丁'].sort().join()),'invalid requests rejected, bidirectional isolation');
+    a.click('next');b.click('next');
+    await until(()=>a.p.chat&&a.p.chat!==old&&a.p.chat===b.p.chat);
+    a.raw({type:'chat.send',chatId:old,text:'old'});
+    await until(()=>a.events.some(e=>e.code==='STALE_CHAT'));
+    check(!log(b),'simultaneous next, old chat rejected');
+    c.click('leave');await until(()=>c.visible('home')&&d('form').hidden);
+    d.click('next');await until(()=>d.visible('wait'));
+    a.click('next');await until(()=>a.p.chat&&a.p.chat===d.p.chat);
+    check(b('form').hidden,'leave and switch to third party');
+    const id=a.p.user;
+    await a.refresh();await until(()=>d('form').hidden);
+    check(id!==a.p.user&&!a.p.chat,'refresh clears old chat');
+    a.click('start');await until(()=>a.visible('wait'));a.close();
+    await sleep(300);c.click('start');await until(()=>c.visible('wait'));
+    c.click('play');c.p.socket.close();await until(()=>c.visible('offline'));
+    check(!c.p.timer,'closed waiting page, game disconnect');
+    c.click('retry');await c.load();
+    c.click('start');await until(()=>c.visible('wait'));b.click('next');
+    await until(()=>b.p.chat&&b.p.chat===c.p.chat);
+    b.close();await until(()=>c('form').hidden);
+    check(!c.p.chat,'reconnect and peer page close');
+    c.click('next');d.click('next');await until(()=>c.p.chat&&c.p.chat===d.p.chat);
+    c.p.silence();report('Waiting for heartbeat expiry');
+    await until(()=>c.visible('offline')&&d('form').hidden,51000);
+    check(!d.p.chat,'heartbeat expiry and peer notification');
+    d.click('next');await until(()=>d.visible('wait'));d.click('cancel');await until(()=>d.visible('home'));
+    report('COMPLETE');
+} catch(e){report('FAIL '+e+' '+e.stack)}
+</script>
