@@ -20,8 +20,11 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
     }
 
     @Override
-    public void afterConnectionEstablished(WebSocketSession session) {
-        coordinator.connect(session);
+    public void afterConnectionEstablished(WebSocketSession session) throws java.io.IOException {
+        session.setTextMessageSizeLimit(32768);
+        if (!coordinator.connect(session)) {
+            session.close(new CloseStatus(1008, "ADMISSION_DENIED"));
+        }
     }
 
     @Override

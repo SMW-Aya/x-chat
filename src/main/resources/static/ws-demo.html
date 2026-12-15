@@ -58,7 +58,7 @@
                     return;
                 }
                 if (messageEvent?.type === "match.found") {
-                    peerCountry.textContent = "对方国家码（模拟）：" + (messageEvent.peerCountryCode ?? "未知");
+                    peerCountry.textContent = "对方国家码：" + (messageEvent.regionSource === "proxy" ? messageEvent.peerCountryCode : "未知");
                     peerCountry.hidden = false;
                 } else if (messageEvent?.type === "chat.ended") {
                     peerCountry.hidden = true;

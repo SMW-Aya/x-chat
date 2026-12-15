@@ -49,8 +49,9 @@ function receive({data}) {
             chat = e.chatId;
             if (pending === 'cancel') return;
             show('room');
-            const country = {JP:'日本 · JP', CN:'中国 · CN'}[e.peerCountryCode];
-            el('peer').textContent = country ? country + '（模拟）' : '地区未知';
+            const code = e.regionSource === 'proxy' ? e.peerCountryCode : '';
+            const country = /^[A-Z]{2}$/.test(code) ? (Intl.DisplayNames ? new Intl.DisplayNames(['zh-CN'], {type:'region'}).of(code) : code) : null;
+            el('peer').textContent = country ? (country === code ? code : country + ' · ' + code) : '地区未知';
             el('log').replaceChildren();
             el('stamp').textContent = '今天 ' + clock();
             el('msg').value = '';
@@ -65,6 +66,7 @@ function receive({data}) {
             const bubble = document.createElement('div');
             bubble.textContent = e.text;
             bubble.className = e.senderId === user ? 'bubble mine' : 'bubble';
+            if (e.senderId === user) el('notice').textContent = '';
             bubble.title = clock();
             const previous = el('log').lastElementChild;
             if (previous && previous.className === bubble.className) previous.classList.add('grouped');
@@ -92,6 +94,10 @@ function receive({data}) {
             }
             break;
         case 'error':
+            if (e.code === 'RATE_LIMITED') {
+                if (chat && chat === e.chatId) el('notice').textContent = '发送过快，这条消息未发送，请稍后重试';
+                return;
+            }
             if (pending || !chat) socket.close();
             else el('notice').textContent = '操作失败 · ' + e.code;
     }
@@ -103,10 +109,12 @@ function connect() {
     el('status').textContent = '正在连接';
     socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
     socket.onmessage = receive;
-    socket.onclose = () => {
+    socket.onclose = event => {
         clearInterval(heartbeat);
         chat = attempt = pending = null;
         el('status').textContent = '已断开';
+        el('offline').querySelector('p').textContent = event.reason === 'ADMISSION_DENIED'
+            ? '当前网络连接受限，请关闭多余页面或稍后重试' : '检查网络后重新开始匹配';
         show('offline');
     };
 }

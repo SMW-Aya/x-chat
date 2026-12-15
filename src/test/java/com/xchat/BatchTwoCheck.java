@@ -25,6 +25,8 @@ public class BatchTwoCheck {
             socket = (WebSocketSession) Proxy.newProxyInstance(WebSocketSession.class.getClassLoader(),
                     new Class<?>[]{WebSocketSession.class}, (proxy, method, args) -> switch (method.getName()) {
                         case "getId" -> id;
+                        case "getRemoteAddress" -> new java.net.InetSocketAddress("127.0.0.1", 12345);
+                        case "setTextMessageSizeLimit" -> null;
                         case "close" -> { closed.countDown(); yield null; }
                         case "sendMessage" -> {
                             if (failSend) throw new IOException("simulated write failure");
@@ -65,7 +67,7 @@ public class BatchTwoCheck {
 
     public static void main(String[] args) throws Exception {
         ConnectionRegistry registry = new ConnectionRegistry(JSON, 4);
-        ChatCoordinator coordinator = new ChatCoordinator(registry, 45000);
+        ChatCoordinator coordinator = new ChatCoordinator(registry, new Admission(8, "", 8, 3), 45000);
         ChatWebSocketHandler handler = new ChatWebSocketHandler(JSON, coordinator);
         try {
             Peer a = connect(handler, "A");
@@ -142,7 +144,7 @@ public class BatchTwoCheck {
         }
 
         registry = new ConnectionRegistry(JSON, 4);
-        coordinator = new ChatCoordinator(registry, 350);
+        coordinator = new ChatCoordinator(registry, new Admission(8, "", 8, 3), 350);
         handler = new ChatWebSocketHandler(JSON, coordinator);
         try {
             Peer a = connect(handler, "idle");

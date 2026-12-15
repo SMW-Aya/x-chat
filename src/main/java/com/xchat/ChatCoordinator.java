@@ -17,27 +17,32 @@ import org.springframework.web.socket.WebSocketSession;
 
 @Component
 class ChatCoordinator {
+    private final Admission admission;
     private final ConnectionRegistry connections;
     private final Map<String, Client> clients = new HashMap<>();
     private final Set<Client> waiting = new LinkedHashSet<>();
     private final ScheduledExecutorService watchdog = Executors.newSingleThreadScheduledExecutor();
     private final long timeoutNanos;
 
-    ChatCoordinator(ConnectionRegistry connections, @Value("${xchat.heartbeat-timeout-ms:45000}") long timeoutMillis) {
+    ChatCoordinator(ConnectionRegistry connections, Admission admission, @Value("${xchat.heartbeat-timeout-ms:45000}") long timeoutMillis) {
         if (timeoutMillis < 1) {
             throw new IllegalArgumentException("xchat.heartbeat-timeout-ms must be positive");
         }
         this.connections = connections;
+        this.admission = admission;
         timeoutNanos = TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
         long checkMillis = Math.max(1, Math.min(1000, timeoutMillis / 2));
         watchdog.scheduleWithFixedDelay(this::expire, checkMillis, checkMillis, TimeUnit.MILLISECONDS);
     }
 
-    synchronized void connect(WebSocketSession session) {
+    synchronized boolean connect(WebSocketSession session) {
+        Admission.Origin origin = admission.origin(session);
+        if (!admission.reserve(origin)) return false;
         String id = session.getId();
-        Client client = new Client(id, connections.open(session, () -> fail(id)));
+        Client client = new Client(id, origin, admission.new Bucket(), connections.open(session, () -> fail(id)));
         clients.put(id, client);
         emit(client, Map.of("type", "connection.ready", "userId", id));
+        return true;
     }
 
     synchronized void handle(String id, JsonNode event) {
@@ -99,8 +104,8 @@ class ChatCoordinator {
         Chat chat = new Chat(UUID.randomUUID().toString(), first, client);
         first.chat = chat;
         client.chat = chat;
-        boolean firstQueued = found(first, chat, "JP");
-        boolean secondQueued = found(client, chat, "CN");
+        boolean firstQueued = found(first, chat, client.origin.country());
+        boolean secondQueued = found(client, chat, first.origin.country());
         if (!firstQueued) {
             fail(first.id);
         }
@@ -111,7 +116,8 @@ class ChatCoordinator {
 
     private boolean found(Client client, Chat chat, String country) {
         return client.connection.enqueue(Map.of("type", "match.found", "chatId", chat.id(),
-                "attemptId", client.attempt, "peerCountryCode", country));
+                "attemptId", client.attempt, "peerCountryCode", country,
+                "regionSource", country.isEmpty() ? "unknown" : "proxy"));
     }
 
     private void cancel(Client client, String attempt) {
@@ -162,7 +168,9 @@ class ChatCoordinator {
     }
 
     private void message(Client sender, String chatId, String text) {
-        if (!currentChat(sender, chatId)) {
+        if (!sender.bucket.take(sender.lastActivity)) {
+            error(sender, "RATE_LIMITED", chatId, null);
+        } else if (!currentChat(sender, chatId)) {
             error(sender, "STALE_CHAT", chatId, null);
         } else if (text == null || text.length() > 4000) {
             error(sender, "INVALID_TEXT", chatId, null);
@@ -191,6 +199,7 @@ class ChatCoordinator {
             return;
         }
         waiting.remove(client);
+        admission.release(client.origin);
         client.connection.stop(closeSocket);
         if (client.chat != null) {
             end(client.chat, "DISCONNECTED", null);
@@ -240,6 +249,8 @@ class ChatCoordinator {
 
     private static final class Client {
         final String id;
+        final Admission.Origin origin;
+        final Admission.Bucket bucket;
         final ConnectionRegistry.Connection connection;
         final Set<String> usedAttempts = new HashSet<>();
         long lastActivity = System.nanoTime();
@@ -247,7 +258,9 @@ class ChatCoordinator {
         String nextEligibleChat;
         Chat chat;
 
-        Client(String id, ConnectionRegistry.Connection connection) {
+        Client(String id, Admission.Origin origin, Admission.Bucket bucket, ConnectionRegistry.Connection connection) {
+            this.origin = origin;
+            this.bucket = bucket;
             this.id = id;
             this.connection = connection;
         }
