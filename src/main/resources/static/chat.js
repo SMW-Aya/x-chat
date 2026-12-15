@@ -9,9 +9,11 @@ function stopGame() {
 }
 function show(page) {
     stopGame();
+    menu(false);
     for (const id of ['home','room','wait','offline']) el(id).hidden = page !== id;
     el('notice').textContent = '';
-    el('score').textContent = '等的时候，试试 30 秒反应挑战';
+    score(30,0);
+    el('play').textContent = '开始挑战';
     if (page !== 'room') {
         el('log').replaceChildren();
         el('msg').value = '';
@@ -31,7 +33,8 @@ function receive({data}) {
     switch (e.type) {
         case 'connection.ready':
             user = e.userId;
-            el('status').textContent = '● 已连接';
+            el('status').textContent = '已连接';
+            el('status').classList.add('ready');
             el('start').disabled = false;
             heartbeat = setInterval(() => send('ping'), 10000);
             break;
@@ -46,20 +49,29 @@ function receive({data}) {
             chat = e.chatId;
             if (pending === 'cancel') return;
             show('room');
-            el('peer').textContent = '搭档 · ' + (e.peerCountryCode || '未知') + '（模拟）';
+            const country = {JP:'日本 · JP', CN:'中国 · CN'}[e.peerCountryCode];
+            el('peer').textContent = country ? country + '（模拟）' : '地区未知';
             el('log').replaceChildren();
+            el('stamp').textContent = '今天 ' + clock();
             el('msg').value = '';
-            el('form').hidden = el('leave').hidden = false;
-            el('next').textContent = '下一位';
-            el('msg').focus();
+            el('room').classList.remove('done');
+            el('again').hidden = el('ended').hidden = true;
+            el('form').hidden = el('actions').hidden = false;
+            resizeInput();
+            if (matchMedia('(pointer:fine)').matches) el('msg').focus();
             break;
         case 'chat.message': {
             if (chat !== e.chatId) return;
             const bubble = document.createElement('div');
             bubble.textContent = e.text;
-            if (e.senderId === user) bubble.className = 'mine';
+            bubble.className = e.senderId === user ? 'bubble mine' : 'bubble';
+            bubble.title = clock();
+            const previous = el('log').lastElementChild;
+            if (previous && previous.className === bubble.className) previous.classList.add('grouped');
+            const history = el('history');
+            const follow = e.senderId === user || history.scrollHeight - history.scrollTop - history.clientHeight < 70;
             el('log').append(bubble);
-            bubble.scrollIntoView({block:'nearest'});
+            if (follow) history.scrollTop = history.scrollHeight;
             break;
         }
         case 'chat.ended':
@@ -71,9 +83,11 @@ function receive({data}) {
             } else if (pending) reset();
             else {
                 attempt = null;
-                el('peer').textContent = '对方已离开';
-                el('form').hidden = el('leave').hidden = true;
-                el('next').textContent = '再次匹配';
+                menu(false);
+                el('room').classList.add('done');
+                el('form').hidden = el('actions').hidden = true;
+                el('again').hidden = el('ended').hidden = false;
+                el('history').scrollTop = el('history').scrollHeight;
                 el('msg').value = '';
             }
             break;
@@ -85,6 +99,7 @@ function receive({data}) {
 function connect() {
     reset();
     el('start').disabled = true;
+    el('status').classList.remove('ready');
     el('status').textContent = '正在连接';
     socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
     socket.onmessage = receive;
@@ -103,7 +118,25 @@ function match() {
         send('chat.next', {chatId:chat, attemptId:attempt});
     } else send('match.start', {attemptId:attempt});
 }
-el('start').onclick = el('next').onclick = match;
+function clock() {
+    return new Date().toLocaleTimeString('zh-CN', {hour:'2-digit', minute:'2-digit', hour12:false});
+}
+function menu(open) {
+    el('leave').hidden = !open;
+    el('more').setAttribute('aria-expanded', String(open));
+}
+el('more').onclick = () => menu(el('leave').hidden);
+document.addEventListener('click', e => {
+    if (e.target !== el('more')) menu(false);
+});
+document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && !el('leave').hidden) {
+        menu(false);
+        el('more').focus();
+    }
+});
+el('start').onclick = el('next').onclick = el('rematch').onclick = match;
+el('back').onclick = () => { if (!attempt) reset(); };
 el('retry').onclick = connect;
 el('cancel').onclick = () => {
     if (pending) return;
@@ -116,10 +149,35 @@ el('leave').onclick = () => {
     pending = 'leave';
     send('chat.leave', {chatId:chat});
 };
+const input = el('msg');
+function resizeInput() {
+    input.style.height = 'auto';
+    input.style.height = input.scrollHeight + 'px';
+    el('send').disabled = !input.value.trim();
+}
+input.oninput = resizeInput;
+input.onkeydown = event => {
+    if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    if (!event.repeat) el('form').requestSubmit();
+};
+function viewport() {
+    const v = window.visualViewport;
+    if (!v) return;
+    document.body.style.setProperty('--height', v.height + 'px');
+    document.body.style.setProperty('--top', v.offsetTop + 'px');
+}
+window.visualViewport?.addEventListener('resize', viewport);
+window.visualViewport?.addEventListener('scroll', viewport);
+viewport();
 el('form').onsubmit = event => {
     event.preventDefault();
     const text = el('msg').value.trim();
-    if (!pending && chat && text && send('chat.send', {chatId:chat,text})) el('msg').value = '';
+    if (!pending && chat && text && send('chat.send', {chatId:chat,text})) {
+        input.value = '';
+        resizeInput();
+        input.focus({preventScroll:true});
+    }
 };
 function move() {
     for (const axis of ['left','top']) {
@@ -127,10 +185,18 @@ function move() {
         el('dot').style[axis] = 'calc(' + r*100 + '% - ' + r*50 + 'px)';
     }
 }
+function score(left, value) {
+    const label = document.createElement('span');
+    label.textContent = left > 0 ? '剩余 ' + left + ' 秒' : '本局结束';
+    el('score').replaceChildren(label, value + ' 分');
+}
 function tick() {
     const left = Math.ceil((deadline - performance.now()) / 1000);
-    el('score').textContent = (left > 0 ? '点击蓝色目标 · 剩余 ' + left + ' 秒' : '本局结束') + ' · ' + points + ' 分';
-    if (left <= 0) stopGame();
+    score(left, points);
+    if (left <= 0) {
+        stopGame();
+        el('play').textContent = '再玩一局';
+    }
 }
 el('play').onclick = () => {
     if (pending || timer || el('wait').hidden) return;

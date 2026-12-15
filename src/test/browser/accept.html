@@ -26,7 +26,12 @@ async function page(){
         $.events=[];
         $.p.socket.addEventListener('message',e=>$.events.push(JSON.parse(e.data)));
     };
-    $.click=id=>$(id).click();
+    $.click=id=>{
+        if (!$(id).getClientRects().length) throw Error('Hidden control: '+id);
+        $(id).click();
+    };
+    $.width=n=>{f.style.width=n+'px'};
+    $.fits=()=>['room','history','form'].every(id=>$(id).scrollWidth<=$(id).clientWidth+1);
     $.visible=id=>!$(id).hidden;
     $.send=text=>{$('msg').value=text;$('form').requestSubmit()};
     $.raw=data=>$.p.socket.send(typeof data==='string'?data:JSON.stringify(data));
@@ -50,7 +55,7 @@ try {
     b.raw({type:'match.cancel',attemptId:b.p.attempt});
     await until(()=>!a.p.chat&&!b.p.chat);
     check(a.events.some(e=>e.reason==='CANCELLED'),'match first, cancel second');
-    a.click('next');b.click('next');
+    a.click('rematch');b.click('rematch');
     await until(()=>a.p.chat&&a.p.chat===b.p.chat);
     c.click('start');d.click('start');
     await until(()=>c.p.chat&&c.p.chat===d.p.chat);
@@ -60,7 +65,14 @@ try {
     a.raw('{');
     for(const text of ['  ','x'.repeat(4001)])a.raw({type:'chat.send',chatId:old,text});
     await until(()=>c.events.some(e=>e.code==='STALE_CHAT')&&a.events.some(e=>e.code==='INVALID_EVENT')&&a.events.filter(e=>e.code==='INVALID_TEXT').length===2);
-    a.send('甲');b.send('乙');c.send('丙');d.send('丁');
+    a.width(960);b.width(320);
+    check(a.fits()&&b.fits(),'desktop and mobile width');
+    const key=options=>a('msg').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',...options}));
+    a('msg').value='甲';
+    a('msg').dispatchEvent(new Event('input'));
+    key({isComposing:true});key({shiftKey:true});
+    check(a('msg').value==='甲','IME selection and Shift+Enter');
+    key({});b.send('乙');c.send('丙');d.send('丁');
     const log=x=>Array.from(x('log').children,n=>n.textContent).sort().join();
     await until(()=>[a,b,c,d].every(x=>x('log').children.length>=2));
     check([a,b].every(x=>log(x)===['甲','乙'].sort().join())&&[c,d].every(x=>log(x)===['丙','丁'].sort().join()),'invalid requests rejected, bidirectional isolation');
@@ -69,10 +81,11 @@ try {
     a.raw({type:'chat.send',chatId:old,text:'old'});
     await until(()=>a.events.some(e=>e.code==='STALE_CHAT'));
     check(!log(b),'simultaneous next, old chat rejected');
-    c.click('leave');await until(()=>c.visible('home')&&d('form').hidden);
-    d.click('next');await until(()=>d.visible('wait'));
+    c.click('more');check(c.visible('leave'),'more menu');c.click('leave');await until(()=>c.visible('home')&&d('form').hidden);
+    d.click('rematch');await until(()=>d.visible('wait'));
     a.click('next');await until(()=>a.p.chat&&a.p.chat===d.p.chat);
-    check(b('form').hidden,'leave and switch to third party');
+    await until(()=>b('form').hidden);
+    check(!b('next').getClientRects().length && b.visible('again'),'leave and switch to third party');
     const id=a.p.user;
     await a.refresh();await until(()=>d('form').hidden);
     check(id!==a.p.user&&!a.p.chat,'refresh clears old chat');
@@ -81,15 +94,18 @@ try {
     c.click('play');c.p.socket.close();await until(()=>c.visible('offline'));
     check(!c.p.timer,'closed waiting page, game disconnect');
     c.click('retry');await c.load();
-    c.click('start');await until(()=>c.visible('wait'));b.click('next');
+    c.click('start');await until(()=>c.visible('wait'));b.click('rematch');
     await until(()=>b.p.chat&&b.p.chat===c.p.chat);
     b.close();await until(()=>c('form').hidden);
     check(!c.p.chat,'reconnect and peer page close');
-    c.click('next');d.click('next');await until(()=>c.p.chat&&c.p.chat===d.p.chat);
+    c.click('rematch');d.click('rematch');await until(()=>c.p.chat&&c.p.chat===d.p.chat);
     c.p.silence();report('Waiting for heartbeat expiry');
     await until(()=>c.visible('offline')&&d('form').hidden,51000);
     check(!d.p.chat,'heartbeat expiry and peer notification');
-    d.click('next');await until(()=>d.visible('wait'));d.click('cancel');await until(()=>d.visible('home'));
-    report('COMPLETE');
+    d.click('rematch');await until(()=>d.visible('wait'));d.click('cancel');await until(()=>d.visible('home'));
+    d.click('start');await until(()=>d.visible('wait'));d.click('play');
+    await until(()=>d('score').textContent.includes('本局结束'),34000);
+    d.click('play');check(d('score').textContent.includes('30 秒')&&!d('board').hidden,'game expiry and restart');
+    d.click('cancel');await until(()=>d.visible('home'));report('COMPLETE');
 } catch(e){report('FAIL '+e+' '+e.stack)}
 </script>
