@@ -1,0 +1,37 @@
+# X-chat 第一阶段功能验收
+
+2026-12-15 · [受测版本 25d5a1d5](https://github.com/SMW-Aya/x-chat/commit/25d5a1d52d2a05ca9ff5195362cf49dbdc420a6a) · 通过，可进入第二阶段。
+
+macOS、Corretto 21.0.10、Spring Boot 3.5.13。单实例仅监听 127.0.0.1:18080。内置浏览器用四个同源 iframe 各自加载正式首页，连接真实 WebSocket。后端 BatchTwoCheck 两组检查通过，浏览器 11 组检查通过并显示 COMPLETE。检查时启动及运行日志无 WARN / ERROR。
+
+|操作|预期与实测一致|
+|---|---|
+|重复开始、游戏命中、先取消|加一分，计时停止，下一人单独等待|
+|等待游戏中配对|双方 chatId 相同，游戏退出|
+|配对后补发取消|双方结束，收到 CANCELLED 原因|
+|四人配两组|组内 ID 相同，组间不同|
+|越权、畸形 JSON、空白、4001 字符后互发|拒绝非法请求，四个页面各自仅见本组两条消息|
+|双方同时换人|新 ID 一致且变更，拒绝旧消息|
+|主动结束再换到第三人|离开者回首页，原搭档只读，新双方配对|
+|刷新聊天页|新连接 ID，旧搭档收到离开通知|
+|移除等待页、游戏中关闭连接|下一人正常等待，断开时计时停止|
+|重新连接、关闭聊天页|能再次匹配，另一端回到只读状态|
+|停止一端心跳|默认 45 秒超时策略生效，另一端收到离开通知并能再排队、取消|
+
+队列清理通过后续配对行为验证。移除页面用销毁 iframe 实现，静默断网用停发心跳模拟。只有两人时换人可能再次遇到原搭档，验收要求生成新会话。未覆盖物理断网、真机键盘、真实国家码及公网容量。脱敏结果截图见本次验收对话。
+
+## 复跑
+
+在干净检出目录使用独立端口，测试时不要接入其他用户。验收页只复制到测试构建目录，退出后移除。
+
+```sh
+set -e
+mvn -q test-compile dependency:build-classpath -Dmdep.outputFile=target/batch-two-classpath
+CP="target/classes:$(cat target/batch-two-classpath)"
+java -cp "target/test-classes:$CP" com.xchat.BatchTwoCheck
+cp src/test/browser/accept.html target/classes/static/
+trap 'rm -f target/classes/static/accept.html' EXIT
+java -cp "$CP" com.xchat.XChatApplication --server.address=127.0.0.1 --server.port=18080
+```
+
+打开 http://127.0.0.1:18080/accept.html 并保持前台，约一分钟后核对 COMPLETE。出现 FAIL 时记录对应断言和服务端日志，关闭页面后再重跑。结束后 Ctrl+C 停服。第二阶段调整页面结构时同步维护 [浏览器测试](../src/test/browser/accept.html) 的元素定位。
