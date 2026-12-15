@@ -65,9 +65,54 @@ public class BatchTwoCheck {
         handler.handleMessage(peer.socket, new TextMessage(event.toString()));
     }
 
+    private static void race(Moderation moderation) throws Exception {
+        var registry = new ConnectionRegistry(JSON, 8);
+        var coordinator = new ChatCoordinator(registry, new Admission(8, "", 8, 3), moderation, 45000);
+        var handler = new ChatWebSocketHandler(JSON, coordinator);
+        var executor = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            Peer a = connect(handler,"race-a"), b = connect(handler,"race-b"), c = connect(handler,"race-c");
+            send(handler, a, "match.start", "attemptId", "1");
+            a.expect("match.waiting");
+            var gate = new java.util.concurrent.CyclicBarrier(2);
+            var tasks = new java.util.ArrayList<java.util.concurrent.Future<Void>>();
+            for (Peer peer : java.util.List.of(b,c)) tasks.add(executor.submit(() -> {
+                gate.await(2, TimeUnit.SECONDS);
+                send(handler, peer, "match.start", "attemptId", "1");
+                return null;
+            }));
+            for (var task : tasks) task.get(3,TimeUnit.SECONDS);
+            var matched = a.expect("match.found");
+            var events = java.util.List.of(b.events.poll(2,TimeUnit.SECONDS), c.events.poll(2,TimeUnit.SECONDS));
+            require(events.stream().filter(e -> "match.waiting".equals(e.path("type").asText())).count()==1
+                && events.stream().filter(e -> matched.get("chatId").equals(e.get("chatId"))).count()==1,
+                "one winner and one waiter");
+            require(coordinator.stats().get("rooms").equals(1) && coordinator.stats().get("waiting").equals(1),
+                "consistent live counters");
+            System.out.println("PASS concurrent match and statistics");
+        } finally {
+            executor.shutdownNow();
+            coordinator.shutdown();
+            registry.shutdown();
+        }
+    }
+
     public static void main(String[] args) throws Exception {
+        var dir = java.nio.file.Files.createTempDirectory("xchat-check");
+        try {
+            run(new Moderation(dir.toString()));
+        } finally {
+            try (var paths = java.nio.file.Files.list(dir)) {
+                for (var path : paths.toList()) java.nio.file.Files.delete(path);
+            }
+            java.nio.file.Files.delete(dir);
+        }
+    }
+
+    private static void run(Moderation moderation) throws Exception {
+        race(moderation);
         ConnectionRegistry registry = new ConnectionRegistry(JSON, 4);
-        ChatCoordinator coordinator = new ChatCoordinator(registry, new Admission(8, "", 8, 3), 45000);
+        ChatCoordinator coordinator = new ChatCoordinator(registry, new Admission(8, "", 8, 3), moderation, 45000);
         ChatWebSocketHandler handler = new ChatWebSocketHandler(JSON, coordinator);
         try {
             Peer a = connect(handler, "A");
@@ -144,7 +189,7 @@ public class BatchTwoCheck {
         }
 
         registry = new ConnectionRegistry(JSON, 4);
-        coordinator = new ChatCoordinator(registry, new Admission(8, "", 8, 3), 350);
+        coordinator = new ChatCoordinator(registry, new Admission(8, "", 8, 3), moderation, 350);
         handler = new ChatWebSocketHandler(JSON, coordinator);
         try {
             Peer a = connect(handler, "idle");
@@ -165,6 +210,7 @@ public class BatchTwoCheck {
         } finally {
             coordinator.shutdown();
             registry.shutdown();
+            moderation.close();
         }
     }
 }

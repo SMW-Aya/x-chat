@@ -17,27 +17,42 @@ import org.springframework.web.socket.WebSocketSession;
 
 @Component
 class ChatCoordinator {
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(ChatCoordinator.class);
     private final Admission admission;
+    private final Moderation moderation;
+    private final Traffic traffic = new Traffic();
+    private final Map<String,Long> reportTimes = new HashMap<>();
+    private int rooms;
     private final ConnectionRegistry connections;
     private final Map<String, Client> clients = new HashMap<>();
     private final Set<Client> waiting = new LinkedHashSet<>();
     private final ScheduledExecutorService watchdog = Executors.newSingleThreadScheduledExecutor();
     private final long timeoutNanos;
 
-    ChatCoordinator(ConnectionRegistry connections, Admission admission, @Value("${xchat.heartbeat-timeout-ms:45000}") long timeoutMillis) {
+    ChatCoordinator(ConnectionRegistry connections, Admission admission, Moderation moderation, @Value("${xchat.heartbeat-timeout-ms:45000}") long timeoutMillis) {
         if (timeoutMillis < 1) {
             throw new IllegalArgumentException("xchat.heartbeat-timeout-ms must be positive");
         }
         this.connections = connections;
         this.admission = admission;
+        this.moderation = moderation;
         timeoutNanos = TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
         long checkMillis = Math.max(1, Math.min(1000, timeoutMillis / 2));
+        watchdog.scheduleWithFixedDelay(() -> {
+            var snapshot = stats();
+            LOG.info("chat online={} waiting={} rooms={} errors={} overflow={}", snapshot.get("online"),
+                    snapshot.get("waiting"), snapshot.get("rooms"), snapshot.get("errors"), snapshot.get("overflow"));
+        }, 1, 1, TimeUnit.MINUTES);
         watchdog.scheduleWithFixedDelay(this::expire, checkMillis, checkMillis, TimeUnit.MILLISECONDS);
     }
 
     synchronized boolean connect(WebSocketSession session) {
         Admission.Origin origin = admission.origin(session);
-        if (!admission.reserve(origin)) return false;
+        if (origin == null || moderation.denied(moderation.fingerprint(origin.ip())) || !admission.reserve(origin)) {
+            traffic.refused++;
+            return false;
+        }
+        traffic.connections++;
         String id = session.getId();
         Client client = new Client(id, origin, admission.new Bucket(), connections.open(session, () -> fail(id)));
         clients.put(id, client);
@@ -45,7 +60,63 @@ class ChatCoordinator {
         return true;
     }
 
-    synchronized void handle(String id, JsonNode event) {
+    synchronized int online() { return clients.size(); }
+
+    synchronized Map<String,Object> stats() {
+        return traffic.snapshot(clients.size(), waiting.size(), rooms, connections.overflowCount());
+    }
+
+    synchronized void evict(String target) {
+        clients.values().stream().filter(c -> moderation.fingerprint(c.origin.ip()).equals(target))
+                .map(c -> c.id).toList().forEach(this::fail);
+    }
+
+    void handle(String id, JsonNode event) {
+        if ("chat.report".equals(field(event, "type"))) {
+            report(id, field(event,"chatId"), field(event,"reason"));
+        } else {
+            process(id, event);
+        }
+    }
+
+    // Capture the peer under lock. Persist outside it, then acknowledge only the original session.
+    private void report(String id, String chatId, String reason) {
+        Client sender;
+        String target;
+        synchronized (this) {
+            sender = clients.get(id);
+            if (sender == null) return;
+            if (!currentChat(sender, chatId) || reason == null ||
+                    !Set.of("spam","abuse","fraud","other").contains(reason)) {
+                error(sender,"INVALID_REPORT",chatId,null);
+                return;
+            }
+            long now = System.nanoTime();
+            String source = moderation.fingerprint(sender.origin.ip());
+            if (chatId.equals(sender.reportedChat) || reportTimes.getOrDefault(source,now) > now) {
+                error(sender,"REPORT_LIMIT",chatId,null);
+                return;
+            }
+            sender.reportedChat = chatId;
+            reportTimes.put(source, now + TimeUnit.SECONDS.toNanos(30));
+            target = moderation.fingerprint(sender.chat.peer(sender).origin.ip());
+        }
+        try {
+            moderation.report(target, reason);
+            LOG.info("report accepted category={}", reason);
+            synchronized (this) {
+                emit(sender, Map.of("type","report.received","chatId",chatId));
+            }
+        } catch (java.sql.SQLException ex) {
+            LOG.error("report storage failure state={}", ex.getSQLState());
+            synchronized (this) {
+                if (chatId.equals(sender.reportedChat)) sender.reportedChat = null;
+                error(sender,"REPORT_FAILED",chatId,null);
+            }
+        }
+    }
+
+    private synchronized void process(String id, JsonNode event) {
         Client client = clients.get(id);
         if (client == null) {
             return;
@@ -93,6 +164,7 @@ class ChatCoordinator {
         client.attempt = attempt;
         client.usedAttempts.add(attempt);
         client.nextEligibleChat = null;
+        client.queuedAt = System.nanoTime();
         waiting.add(client);
         if (waiting.size() < 2) {
             emit(client, Map.of("type", "match.waiting", "attemptId", attempt));
@@ -102,6 +174,9 @@ class ChatCoordinator {
         waiting.remove(first);
         waiting.remove(client);
         Chat chat = new Chat(UUID.randomUUID().toString(), first, client);
+        rooms++;
+        traffic.matches++;
+        traffic.waitNanos += System.nanoTime() - first.queuedAt;
         first.chat = chat;
         client.chat = chat;
         boolean firstQueued = found(first, chat, client.origin.country());
@@ -155,6 +230,7 @@ class ChatCoordinator {
     private void end(Chat chat, String reason, Client moving) {
         Client first = chat.first();
         Client second = chat.second();
+        rooms--;
         first.chat = null;
         second.chat = null;
         first.attempt = null;
@@ -180,6 +256,7 @@ class ChatCoordinator {
                     "senderId", sender.id, "text", text);
             emit(chat.peer(sender), event);
             if (sender.chat == chat) {
+                traffic.sent();
                 emit(sender, event);
             }
         }
@@ -210,7 +287,8 @@ class ChatCoordinator {
         long now = System.nanoTime();
         clients.values().stream().filter(client -> now - client.lastActivity >= timeoutNanos
                         || client.connection.sendTimedOut(now, timeoutNanos))
-                .map(client -> client.id).toList().forEach(this::fail);
+                .map(client -> client.id).toList().forEach(id -> { traffic.expired++; fail(id); });
+        reportTimes.values().removeIf(deadline -> deadline <= now);
     }
 
     private void emit(Client client, Map<String, String> event) {
@@ -220,6 +298,8 @@ class ChatCoordinator {
     }
 
     private void error(Client client, String code, String chatId, String attempt) {
+        traffic.errors++;
+        if ("RATE_LIMITED".equals(code)) traffic.limited++;
         Map<String, String> event = new HashMap<>(Map.of("type", "error", "code", code));
         if (chatId != null) {
             event.put("chatId", chatId);
@@ -253,6 +333,8 @@ class ChatCoordinator {
         final Admission.Bucket bucket;
         final ConnectionRegistry.Connection connection;
         final Set<String> usedAttempts = new HashSet<>();
+        long queuedAt;
+        String reportedChat;
         long lastActivity = System.nanoTime();
         String attempt;
         String nextEligibleChat;

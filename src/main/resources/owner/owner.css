@@ -1,0 +1,38 @@
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:#f3f6fb;color:#16233d;font:15px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+header,.line,header div{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{background:white;border-bottom:1px solid #e6ebf2;padding:14px max(5%,(100vw - 1120px)/2);min-height:70px}
+header strong{color:#1268e8;font-size:24px;letter-spacing:-1px}
+header span{border-left:1px solid #d8dfe9;padding-left:14px;color:#51627b}
+main{width:min(1120px,90%);margin:30px auto 60px}
+article,form,#overview>div{background:white;border:1px solid #e5ebf4;box-shadow:0 4px 16px #21355704;border-radius:20px;padding:22px;min-width:0}
+form{max-width:410px;margin:12vh auto 0;padding:36px;box-shadow:0 14px 60px #19395f0d}
+input,button{font:inherit;border-radius:11px;padding:8px 14px;border:0}
+input,.primary{display:block;width:100%;padding:13px;margin:8px 0 18px}
+input{border:1px solid #ced9e9}
+button{background:#ebf3ff;color:#1263d3;cursor:pointer;font-size:14px}
+button:hover{filter:brightness(.96)}
+button:disabled{opacity:.45;cursor:default}
+.primary{background:#1268e8;color:white;font-size:16px}
+.danger,#error{color:#bb3042}
+.danger{background:#fff0f2;margin-left:6px}
+#error{text-align:center}
+p,small,dt,#counts{color:#64738a;font-size:13px}
+h1{font-size:26px;margin:8px 0 16px}
+h2{font-size:18px;margin:0}
+form p{margin:-8px 0 26px}
+#overview,.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-bottom:16px}
+#overview b{display:block;font-size:32px;margin-top:6px;letter-spacing:-1px}
+#overview>div:first-child{background:linear-gradient(115deg,#125fda,#2488ff);color:white}
+#overview>div:first-child small{color:white}
+.grid{grid-template-columns:1.8fr 1fr}
+#chart{width:100%;display:block;margin:18px 0 8px}
+dl{display:grid;grid-template-columns:auto 1fr;gap:12px;margin:20px 0 0}
+dd{margin:0;text-align:right;font-weight:600}
+.scroll{overflow:auto;margin:20px 0}
+table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:14px}
+td,th{padding:12px;text-align:left;border-bottom:1px solid #edf1f6}
+th{background:#f6f8fb;color:#667992;font-size:13px}
+.empty{text-align:center;color:#64738a;padding:36px 0}
+@media(max-width:760px){#overview{grid-template-columns:1fr 1fr}.grid{grid-template-columns:1fr}article,#overview>div{padding:15px}form{padding:22px}#overview b{font-size:26px}}

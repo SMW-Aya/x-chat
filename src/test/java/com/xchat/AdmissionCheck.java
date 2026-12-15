@@ -56,6 +56,38 @@ public class AdmissionCheck implements WebSocket.Listener {
     }
 
     public static void main(String[] args) throws Exception {
+        if (args.length > 0) {
+            var peer = new AdmissionCheck(18082, "192.0.2.10", "GB");
+            if (args[0].equals("blocked")) {
+                peer.expect("closed-1008");
+                return;
+            }
+            peer.expect("connection.ready");
+            if (args[0].equals("report")) {
+                for (int i=0;i<2;i++) {
+                    var sender = new AdmissionCheck(18082, "192.0.2." + (20+i), "CN");
+                    sender.expect("connection.ready");
+                    var target = i == 0 ? peer : new AdmissionCheck(18082,"192.0.2.11","GB");
+                    if (i != 0) target.expect("connection.ready");
+                    String chat = pair(sender,target,"CN","GB");
+                    var report = JSON.createObjectNode().put("type","chat.report").put("reason","spam");
+                    sender.send(report.put("chatId","wrong").toString());
+                    sender.expect("INVALID_REPORT");
+                    sender.send(JSON.createObjectNode().put("type","chat.send").put("chatId",chat)
+                        .put("text","<b>private-body</b>").toString());
+                    target.expect("chat.message");
+                    sender.expect("chat.message");
+                    sender.send(report.put("chatId",chat).toString());
+                    sender.expect("report.received");
+                    sender.send(report.toString());
+                    sender.expect("REPORT_LIMIT");
+                    sender.socket.sendClose(1000,"").join();
+                    target.expect("chat.ended");
+                    target.socket.sendClose(1000,"").join();
+                }
+            } else peer.socket.sendClose(1000,"").join();
+            return;
+        }
         var a = new AdmissionCheck(18081, "192.0.2.1", "CN");
         a.expect("connection.ready");
         var b = new AdmissionCheck(18081, "192.0.2.2", "JP");

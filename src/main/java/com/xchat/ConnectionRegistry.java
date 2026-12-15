@@ -17,6 +17,8 @@ import org.springframework.web.socket.WebSocketSession;
 @Component
 class ConnectionRegistry {
     private final ObjectMapper mapper;
+    private final java.util.concurrent.atomic.LongAdder overflow = new java.util.concurrent.atomic.LongAdder();
+    long overflowCount() { return overflow.sum(); }
     private final int capacity;
     private final ExecutorService workers = Executors.newCachedThreadPool();
 
@@ -52,7 +54,9 @@ class ConnectionRegistry {
 
         // Called under the coordinator lock. No socket I/O on this thread.
         boolean enqueue(Map<String, String> event) {
-            if (closed || !outbound.offer(event)) {
+            if (closed) return false;
+            if (!outbound.offer(event)) {
+                overflow.increment();
                 return false;
             }
             if (draining.compareAndSet(false, true)) {

@@ -1,6 +1,6 @@
 <!doctype html><meta charset=utf-8><title>X-chat acceptance</title>
 <style>iframe{width:23%;height:460px}pre{font:16px monospace}</style>
-<pre id="results">X-chat / Stage 1</pre>
+<pre id="results">X-chat / Stage 3</pre>
 <script type=module>
 const report = s => document.querySelector('#results').textContent += '\n'+s;
 const sleep = n => new Promise(resolve=>setTimeout(resolve,n));
@@ -76,6 +76,12 @@ try {
     const log=x=>Array.from(x('log').children,n=>n.textContent).sort().join();
     await until(()=>[a,b,c,d].every(x=>x('log').children.length>=2));
     check([a,b].every(x=>log(x)===['甲','乙'].sort().join())&&[c,d].every(x=>log(x)===['丙','丁'].sort().join()),'invalid requests rejected, bidirectional isolation');
+    a.send('<b>hello</b>');
+    await until(()=>b('log').lastElementChild.textContent==='<b>hello</b>');
+    check(!b('log').querySelector('b'),'HTML displayed as plain text');
+    a.click('more');a.click('report');a.click('submitFlag');
+    await until(()=>a.events.some(e=>e.type==='report.received'));
+    check(a('notice').textContent.includes('举报已提交'),'report acknowledgement');
     a.click('next');b.click('next');
     await until(()=>a.p.chat&&a.p.chat!==old&&a.p.chat===b.p.chat);
     a.raw({type:'chat.send',chatId:old,text:'old'});

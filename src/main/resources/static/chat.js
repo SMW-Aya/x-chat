@@ -9,6 +9,7 @@ function stopGame() {
 }
 function show(page) {
     stopGame();
+    el("flag").close();
     menu(false);
     for (const id of ['home','room','wait','offline']) el(id).hidden = page !== id;
     el('notice').textContent = '';
@@ -33,6 +34,7 @@ function receive({data}) {
     switch (e.type) {
         case 'connection.ready':
             user = e.userId;
+            presence();
             el('status').textContent = '已连接';
             el('status').classList.add('ready');
             el('start').disabled = false;
@@ -76,8 +78,12 @@ function receive({data}) {
             if (follow) history.scrollTop = history.scrollHeight;
             break;
         }
+        case 'report.received':
+            if (chat === e.chatId) el('notice').textContent = '举报已提交，等待审核';
+            break;
         case 'chat.ended':
             if (chat !== e.chatId) return;
+            el('flag').close();
             chat = null;
             if (pending === 'next') {
                 pending = null;
@@ -94,6 +100,11 @@ function receive({data}) {
             }
             break;
         case 'error':
+            if (['INVALID_REPORT','REPORT_LIMIT','REPORT_FAILED'].includes(e.code)) {
+                if (chat === e.chatId) el('notice').textContent = e.code === 'REPORT_LIMIT'
+                    ? '请勿重复举报，其他会话请间隔 30 秒' : '举报未提交，请稍后重试';
+                return;
+            }
             if (e.code === 'RATE_LIMITED') {
                 if (chat && chat === e.chatId) el('notice').textContent = '发送过快，这条消息未发送，请稍后重试';
                 return;
@@ -130,9 +141,17 @@ function clock() {
     return new Date().toLocaleTimeString('zh-CN', {hour:'2-digit', minute:'2-digit', hour12:false});
 }
 function menu(open) {
-    el('leave').hidden = !open;
+    el('report').hidden = el('leave').hidden = !open;
     el('more').setAttribute('aria-expanded', String(open));
 }
+el('report').onclick = () => {
+    if (chat && !pending) el('flag').showModal();
+};
+el('dismissFlag').onclick = () => el('flag').close();
+el('submitFlag').onclick = () => {
+    el('flag').close();
+    if (chat && !pending) send('chat.report', {chatId:chat,reason:el('reason').value});
+};
 el('more').onclick = () => menu(el('leave').hidden);
 document.addEventListener('click', e => {
     if (e.target !== el('more')) menu(false);
@@ -226,3 +245,14 @@ el('dot').onclick = () => {
     tick();
 };
 connect();
+
+async function presence() {
+    if (document.hidden || el('home').hidden) return;
+    try {
+        const response = await fetch('/api/online',{cache:'no-store'});
+        const {online} = await response.json();
+        el('online').textContent = Number.isInteger(online) ? online + ' 个在线连接' : '';
+    } catch { el('online').textContent = ''; }
+}
+setInterval(presence, 15000);
+document.addEventListener('visibilitychange', presence);

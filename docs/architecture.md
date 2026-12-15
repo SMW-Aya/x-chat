@@ -101,3 +101,9 @@ stateDiagram-v2
 面试复盘优先保留三条可复现的证据。用取消与配对的两种顺序说明临界区，用晚到的旧消息说明会话隔离，用游戏中配对说明浏览器定时器的生命周期。每条记录附运行命令、观察结果和对应代码入口，实际完成后填写。
 
 前端页面和发布方案见 [前端与部署设计](frontend-and-deployment.md)。
+
+## 第三阶段补充
+
+聊天 WebSocket 增加 chat.report，携带当前 chatId 和 reason（spam、abuse、fraud、other）。服务器锁内确认配对、获取目标，锁外落库，成功返回 report.received 与原 chatId。错误码 INVALID_REPORT、REPORT_LIMIT、REPORT_FAILED。公开 GET /api/online 仅提供在线连接数。
+
+管理平面与聊天端口分离，权限、数据口径和存储说明见 [站点管理](owner.md)。管理接口只接受 JSON POST，除 /login 外，/stats、/decide 和 /logout 都要求有效 Bearer 令牌。处置对象由举报编号解析，客户端不能指定原始 IP。

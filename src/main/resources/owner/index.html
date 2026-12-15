@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>X-chat · 站点管理</title>
+<link rel="stylesheet" href="/owner.css">
+<script src="/owner.js" defer></script>
+</head>
+<body>
+<header><div><strong>X-chat</strong> <span>站点管理</span></div><button id="logout" hidden>退出登录</button></header>
+<main>
+<form id="login" autocomplete="off">
+<svg width="44" height="44" viewBox="0 0 44 44" aria-hidden="true"><rect width="44" height="44" rx="14" fill="#e8f2ff"/><g fill="none" stroke="#1268e8" stroke-width="2.2"><rect x="12" y="20" width="20" height="15" rx="4"/><path d="M16 20v-5a6 6 0 0 1 12 0v5M22 25v5"/></g></svg>
+<h1>管理员登录</h1><p>只有本机持有管理员密钥的人可以访问。</p>
+<label for="key">管理员密钥</label>
+<input type="password" id="key" autocomplete="off" required placeholder="粘贴本机密钥">
+<button class="primary">进入后台</button>
+<small>会话有效期 30 分钟，刷新页面需重新登录。</small>
+</form>
+<p id="error" role="alert"></p>
+<div id="dashboard" hidden>
+<div class="line"><h1>运行概览</h1><small id="sync"></small></div>
+<section id="overview"></section>
+<div class="grid">
+<article><div class="line"><h2>消息趋势</h2><small>近 24 小时 · 每小时</small></div>
+<svg id="chart" viewBox="0 0 600 175" role="img" aria-label="每小时转发消息量"></svg>
+<small id="since"></small></article>
+<article><h2>服务健康</h2><dl id="health"></dl></article>
+</div>
+<article class="reports">
+<div class="line"><h2>举报处理</h2><span id="counts"></span></div>
+<p>只显示匿名网络标识和举报类别。同一网络可能有多人，请谨慎封禁。</p>
+<div class="scroll"><table><thead><tr><th>编号</th><th>收到时间</th><th>被举报网络</th><th>类别</th><th>状态</th><th>操作</th></tr></thead><tbody id="rows"></tbody></table></div>
+<div class="line"><small id="total"></small><div><button id="prev">上一页</button> <button id="next">下一页</button></div></div>
+</article>
+</div>
+</main>
+</body></html>

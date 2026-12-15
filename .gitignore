@@ -1,0 +1,10 @@
+target/
+.idea/
+.vscode/
+.DS_Store
+.xchat-private/
+.env
+*.key
+*.mv.db
+*.trace.db
+generated_images/
